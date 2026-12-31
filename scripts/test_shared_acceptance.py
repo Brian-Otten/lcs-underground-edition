@@ -16,6 +16,28 @@ import shared_acceptance as acceptance
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_sdk_commands_use_a_space_free_alias_for_the_same_sdk(self):
+        root = Path('game folder')
+        sdk = root / '.tools/flutter'
+        alias = Path('GAMEFO~1/TOOLS~1/flutter')
+        with patch.object(acceptance, '_short_path', return_value=str(alias)) as shorten, \
+                patch.object(Path, 'samefile', return_value=True) as same:
+            self.assertEqual(acceptance.sdk_for_commands(root), alias)
+            shorten.assert_called_once_with(str(sdk))
+            same.assert_called_once_with(sdk)
+
+    def test_sdk_commands_keep_pinned_path_without_a_usable_alias(self):
+        root = self.root / 'game folder'
+        sdk = root / '.tools/flutter'
+        sdk.mkdir(parents=True)
+        for result in (str(sdk), 'unrelated', OSError('8.3 unavailable')):
+            with self.subTest(result=result), \
+                    patch.object(acceptance, '_short_path', side_effect=[result]):
+                self.assertEqual(acceptance.sdk_for_commands(root), sdk)
+        with patch.object(acceptance, '_short_path') as shorten:
+            self.assertEqual(acceptance.sdk_for_commands(Path('game')), Path('game/.tools/flutter'))
+            shorten.assert_not_called()
+
     def test_browser_workers_overlap_but_wait_for_validated_creation(self):
         rendezvous = Barrier(2, timeout=5)
         lock = Lock()
@@ -260,6 +282,9 @@ class AcceptancePreflightTests(unittest.TestCase):
         self.flutter.parent.mkdir(parents=True)
         self.flutter.write_text('SDK launcher fixture')
         self.dart.write_text('Dart launcher fixture')
+        sdk = acceptance.sdk_for_commands(self.root)
+        self.flutter = sdk / 'bin' / self.flutter.name
+        self.dart = sdk / 'bin' / self.dart.name
         self.browser = self.root / 'upstream/tool/offline_test'
         self.browser.mkdir(parents=True)
         committed_browser = Path(acceptance.__file__).resolve().parent.parent / 'upstream/tool/offline_test'

@@ -23,6 +23,11 @@ from developer_doctor import check_node, check_node_packages
 from release_common import digest, file_hashes, write_json
 from serve import GameHandler, GameServer
 
+try:
+    from _winapi import GetShortPathName as _short_path
+except ImportError:
+    _short_path = None
+
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = (
@@ -48,6 +53,21 @@ TESTS = (
     'legislation_presentation_test.dart', 'article_view_test.dart',
 )
 PORTS = (18879, 18882)  # Existing helpers deliberately pin these QA origins.
+
+
+def sdk_for_commands(root: Path) -> Path:
+    """Keep the pinned SDK, but avoid spaces in Dart's Windows hook command."""
+    sdk = root / '.tools/flutter'
+    if _short_path is not None and ' ' in str(sdk):
+        # Native asset hooks can pass the Dart executable unquoted to cmd.exe.
+        # Some Windows volumes disable 8.3 names or shorten only part of a path.
+        try:
+            short = Path(_short_path(str(sdk)))
+            if ' ' not in str(short) and short.samefile(sdk):
+                return short
+        except OSError:
+            pass
+    return sdk
 
 
 def source_identity(root: Path) -> dict:
@@ -238,8 +258,9 @@ def run(args) -> Path:
         web = (ROOT / args.web_root).resolve(strict=True) if supplied else output / 'web'
         supplied_payload = validate_web_build(web, args.expected_hash)[1] if supplied else None
         suffix = '.bat' if os.name == 'nt' else ''
-        flutter = ROOT / f'.tools/flutter/bin/flutter{suffix}'
-        dart = ROOT / f'.tools/flutter/bin/dart{suffix}'
+        sdk = sdk_for_commands(ROOT)
+        flutter = sdk / f'bin/flutter{suffix}'
+        dart = sdk / f'bin/dart{suffix}'
         node = shutil.which('node')
         if not flutter.is_file() or not dart.is_file() or not node:
             raise ValueError('Install the pinned Flutter SDK and Node.js; see docs/BUILDING.md.')
