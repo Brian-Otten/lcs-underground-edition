@@ -1,14 +1,10 @@
-import 'dart:convert';
-
-import 'package:flutter/foundation.dart';
 import 'package:idb_shim/idb_browser.dart';
 import 'package:lcs_new_age/saveload/save_load.dart';
 import 'package:lcs_new_age/saveload/storage/game_storage.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// Web backend backed by a single IndexedDB database with one object store
 /// holding one record per save, keyed by gameId.
-class WebStorage implements GameStorage {
+class WebStorage extends GameStorage {
   static const String _dbName = 'lcs_new_age';
   static const String _storeName = 'saves';
   static const int _version = 1;
@@ -33,7 +29,7 @@ class WebStorage implements GameStorage {
   Future<void> saveGame(SaveFile saveFile) async {
     final txn = _database.transaction(_storeName, idbModeReadWrite);
     final store = txn.objectStore(_storeName);
-    await store.put(jsonEncode(saveFile.toJson()), saveFile.gameId);
+    await store.put(encodeSaveContents(saveFile), saveFile.gameId);
     await txn.completed;
   }
 
@@ -41,16 +37,7 @@ class WebStorage implements GameStorage {
   Future<SaveFile?> loadGame(String gameId) async {
     final txn = _database.transaction(_storeName, idbModeReadOnly);
     final store = txn.objectStore(_storeName);
-    final dynamic data = await store.getObject(gameId);
-    if (data == null) return null;
-
-    try {
-      return SaveFile.fromJson(
-          jsonDecode(data as String) as Map<String, dynamic>);
-    } catch (e) {
-      debugPrint('Error loading save game $gameId: $e');
-      return null;
-    }
+    return GameStorage.decodeRecord(gameId, await store.getObject(gameId));
   }
 
   @override
@@ -73,13 +60,5 @@ class WebStorage implements GameStorage {
   Future<void> close() async {
     _db?.close();
     _db = null;
-  }
-
-  @override
-  Future<void> updateLastGameId(String gameId) async {
-    final int? id = int.tryParse(gameId);
-    if (id == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('lastGameId', id);
   }
 }

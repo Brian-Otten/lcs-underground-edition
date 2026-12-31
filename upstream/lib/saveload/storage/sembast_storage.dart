@@ -1,18 +1,15 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:lcs_new_age/saveload/native_profile.dart';
 import 'package:lcs_new_age/saveload/save_load.dart';
 import 'package:lcs_new_age/saveload/storage/game_storage.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sembast/sembast_io.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// Native backend backed by a single sembast database with one store holding
 /// one record per save, keyed by gameId.
-class SembastStorage implements GameStorage {
+class SembastStorage extends GameStorage {
   static const String _dbName = 'lcs_new_age.db';
   static const String _storeName = 'saves';
   static const int _version = 1;
@@ -49,7 +46,7 @@ class SembastStorage implements GameStorage {
   @override
   Future<void> saveGame(SaveFile saveFile) async {
     await _store.record(saveFile.gameId).put(_database, {
-      'data': jsonEncode(saveFile.toJson()),
+      'data': encodeSaveContents(saveFile),
       'lastPlayed': saveFile.lastPlayed?.toIso8601String(),
     });
   }
@@ -57,15 +54,7 @@ class SembastStorage implements GameStorage {
   @override
   Future<SaveFile?> loadGame(String gameId) async {
     final record = await _store.record(gameId).get(_database);
-    if (record == null) return null;
-
-    try {
-      final data = jsonDecode(record['data']! as String);
-      return SaveFile.fromJson(data as Map<String, dynamic>);
-    } catch (e) {
-      debugPrint('Error loading save game $gameId: $e');
-      return null;
-    }
+    return GameStorage.decodeRecord(gameId, record?['data']);
   }
 
   @override
@@ -82,13 +71,5 @@ class SembastStorage implements GameStorage {
   Future<void> close() async {
     await _db?.close();
     _db = null;
-  }
-
-  @override
-  Future<void> updateLastGameId(String gameId) async {
-    final int? id = int.tryParse(gameId);
-    if (id == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('lastGameId', id);
   }
 }
