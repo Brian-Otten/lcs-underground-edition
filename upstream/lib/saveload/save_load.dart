@@ -37,61 +37,67 @@ Future<void> initStorage({GameStorage? storage}) async {
   _storage = storage ?? createGameStorage();
   await _storage.init();
 
-  // Check if we've already migrated
   final prefs = await SharedPreferences.getInstance();
-  final bool hasMigrated = prefs.getBool('has_migrated_to_indexeddb') ?? false;
-
-  if (!hasMigrated) {
-    final bool migrated = await _migrateFromSharedPreferences();
-    if (migrated) {
-      await prefs.setBool('has_migrated_to_indexeddb', true);
-    }
+  if (prefs.getBool('has_migrated_to_indexeddb') == true) return;
+  if (await _migrateFromSharedPreferences(prefs)) {
+    await prefs.setBool('has_migrated_to_indexeddb', true);
   }
 }
 
-Future<bool> _migrateFromSharedPreferences() async {
-  final prefs = await SharedPreferences.getInstance();
-  final List<String>? saveGameIds = prefs.getStringList("savedGameIds");
-  if (saveGameIds == null) return true;
+Future<bool> _migrateFromSharedPreferences(SharedPreferences prefs) async {
+  final saveGameIds = prefs.getStringList('savedGameIds');
+  if (saveGameIds == null || saveGameIds.isEmpty) return true;
 
-  bool migrationSuccessful = true;
-  for (final gameId in saveGameIds) {
-    final String? version = prefs.getString("gameVersion$gameId");
-    final String? savedGame = prefs.getString("savedGame$gameId");
-    final String? lastPlayed = prefs.getString("lastPlayed$gameId");
+  // An interrupted migration can leave both copies. The database copy may
+  // already contain newer progress, even if another campaign failed to move.
+  final Set<String> storedIds;
+  try {
+    storedIds = (await _storage.listGameIds()).toSet();
+  } catch (error) {
+    debugPrint('Could not check existing saves before migration: $error');
+    return false;
+  }
 
-    if (savedGame != null) {
-      final DateTime? lastPlayedDate = lastPlayed != null
-          ? DateTime.tryParse(lastPlayed)
-          : null;
-      try {
-        final saveFile = SaveFile(
-          version: version ?? "ERROR",
-          saveData: jsonDecode(savedGame),
-          gameId: gameId,
-          lastPlayed: lastPlayedDate,
-        );
-        await _storage.saveGame(saveFile);
-      } catch (e) {
-        debugPrint('Error migrating save game $gameId: $e');
-        migrationSuccessful = false;
+  final pending = <String>[];
+  final migrated = <String>[];
+  for (final gameId in saveGameIds.toSet()) {
+    // Keep both copies on a collision. Remove the ID from the retry queue
+    // without deleting the legacy backup or replacing the current save.
+    if (storedIds.contains(gameId)) continue;
+    try {
+      final savedGame = prefs.getString('savedGame$gameId');
+      if (savedGame == null) {
+        throw const FormatException('Missing legacy save data.');
       }
+      final lastPlayed = prefs.getString('lastPlayed$gameId');
+      await _storage.saveGame(
+        SaveFile(
+          version: prefs.getString('gameVersion$gameId') ?? 'ERROR',
+          saveData: jsonDecode(savedGame) as Map<String, dynamic>,
+          gameId: gameId,
+          lastPlayed: lastPlayed == null ? null : DateTime.tryParse(lastPlayed),
+        ),
+      );
+
+      migrated.add(gameId);
+    } catch (error) {
+      debugPrint('Error migrating save game $gameId: $error');
+      pending.add(gameId);
     }
   }
 
-  // Only delete from SharedPreferences if migration was successful
-  if (migrationSuccessful) {
-    // Delete all save-related keys
-    for (final gameId in saveGameIds) {
-      await prefs.remove("gameVersion$gameId");
-      await prefs.remove("savedGame$gameId");
-      await prefs.remove("lastPlayed$gameId");
-    }
-    // Delete the list of game IDs
-    await prefs.remove("savedGameIds");
+  // Update the queue before cleaning up. A retry should never restore a
+  // completed transfer after the player deliberately deletes that campaign.
+  final updated = pending.isEmpty
+      ? await prefs.remove('savedGameIds')
+      : await prefs.setStringList('savedGameIds', pending);
+  if (!updated) return false;
+  for (final gameId in migrated) {
+    await prefs.remove('savedGame$gameId');
+    await prefs.remove('gameVersion$gameId');
+    await prefs.remove('lastPlayed$gameId');
   }
-
-  return migrationSuccessful;
+  return pending.isEmpty;
 }
 
 Future<bool> autoSaveGame() async {

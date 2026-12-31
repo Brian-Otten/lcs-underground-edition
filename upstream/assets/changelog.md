@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## Underground Edition 0.9.1 — 2026-12-31
+
+* If an older campaign fails to transfer, retrying it on startup no longer rolls back progress or restores campaigns you deleted.
+
 ## Underground Edition 0.9.0 — 2026-12-15
 
 * Phone browsers now show founder creation, HQ and orders one page at a time. Tap the menu for journal sections, the arrow for more crew actions and the save icon to save and exit. Daily plan stacks names and assignments on narrow screens. Turn the phone sideways to see the field map and report side by side.
